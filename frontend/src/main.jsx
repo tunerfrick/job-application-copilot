@@ -1,11 +1,10 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   AlertCircle,
   Check,
   Clipboard,
   FileText,
-  KeyRound,
   Loader2,
   Send,
   Sparkles,
@@ -55,12 +54,11 @@ function getKeywordMatch(keywords, cvText) {
   };
 }
 
-async function apiPost(path, apiKey, body) {
+async function apiPost(path, body) {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      "X-API-Key": apiKey,
     },
     body: JSON.stringify(body),
   });
@@ -121,15 +119,15 @@ function ParsedOutput({ parsedJD }) {
       <div className="grid gap-5 md:grid-cols-2">
         <Section title="Required Skills">
           <div className="flex flex-wrap gap-2">
-            {parsedJD.required_skills.map((skill) => (
-              <Pill key={skill}>{skill}</Pill>
+            {parsedJD.required_skills.map((skill, index) => (
+              <Pill key={`${skill}-${index}`}>{skill}</Pill>
             ))}
           </div>
         </Section>
         <Section title="Nice To Have">
           <div className="flex flex-wrap gap-2">
-            {parsedJD.nice_to_have_skills.map((skill) => (
-              <Pill key={skill}>{skill}</Pill>
+            {parsedJD.nice_to_have_skills.map((skill, index) => (
+              <Pill key={`${skill}-${index}`}>{skill}</Pill>
             ))}
           </div>
         </Section>
@@ -137,8 +135,8 @@ function ParsedOutput({ parsedJD }) {
 
       <Section title="Keywords">
         <div className="flex flex-wrap gap-2">
-          {parsedJD.keywords.map((keyword) => (
-            <Pill key={keyword}>{keyword}</Pill>
+          {parsedJD.keywords.map((keyword, index) => (
+            <Pill key={`${keyword}-${index}`}>{keyword}</Pill>
           ))}
         </div>
       </Section>
@@ -154,8 +152,8 @@ function ParsedOutput({ parsedJD }) {
 
       <Section title="Key Responsibilities">
         <ul className="space-y-2">
-          {parsedJD.key_responsibilities.map((item) => (
-            <li className="rounded border border-stone-200 bg-white p-3 text-sm text-stone-700" key={item}>
+          {parsedJD.key_responsibilities.map((item, index) => (
+            <li className="rounded border border-stone-200 bg-white p-3 text-sm text-stone-700" key={`${item}-${index}`}>
               {item}
             </li>
           ))}
@@ -174,8 +172,8 @@ function TailoredOutput({ tailored }) {
     <div className="space-y-6">
       <Section title="Tailored Bullets">
         <ul className="space-y-2">
-          {tailored.tailored_bullets.map((bullet) => (
-            <li className="rounded border border-stone-200 bg-white p-3 text-sm text-stone-700" key={bullet}>
+          {tailored.tailored_bullets.map((bullet, index) => (
+            <li className="rounded border border-stone-200 bg-white p-3 text-sm text-stone-700" key={`${bullet}-${index}`}>
               {bullet}
             </li>
           ))}
@@ -233,7 +231,6 @@ function EmptyState({ text }) {
 }
 
 function App() {
-  const [apiKey, setApiKey] = useState(() => sessionStorage.getItem("openaiApiKey") ?? "");
   const [jdText, setJdText] = useState("");
   const [cvText, setCvText] = useState("");
   const [parsedJD, setParsedJD] = useState(null);
@@ -244,14 +241,6 @@ function App() {
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
 
-  useEffect(() => {
-    if (apiKey) {
-      sessionStorage.setItem("openaiApiKey", apiKey);
-    } else {
-      sessionStorage.removeItem("openaiApiKey");
-    }
-  }, [apiKey]);
-
   const keywordMatch = useMemo(
     () => getKeywordMatch(parsedJD?.keywords ?? [], cvText),
     [parsedJD, cvText],
@@ -261,10 +250,6 @@ function App() {
     setError("");
     setCopied(false);
 
-    if (!apiKey.trim()) {
-      setError("Add your OpenAI API key first.");
-      return;
-    }
     if (!jdText.trim() || !cvText.trim()) {
       setError("Paste both the job description and your CV.");
       return;
@@ -277,12 +262,12 @@ function App() {
     setActiveTab("parsed");
 
     try {
-      const parsed = await apiPost("/parse-jd", apiKey.trim(), { text: jdText });
+      const parsed = await apiPost("/parse-jd", { text: jdText });
       setParsedJD(parsed);
 
       const [tailoredResult, coverResult] = await Promise.all([
-        apiPost("/tailor-cv", apiKey.trim(), { cv_text: cvText, parsed_jd: parsed }),
-        apiPost("/cover-letter", apiKey.trim(), { cv_text: cvText, parsed_jd: parsed }),
+        apiPost("/tailor-cv", { cv_text: cvText, parsed_jd: parsed }),
+        apiPost("/cover-letter", { cv_text: cvText, parsed_jd: parsed }),
       ]);
 
       setTailored(tailoredResult);
@@ -316,18 +301,6 @@ function App() {
 
         <div className="grid flex-1 gap-6 lg:grid-cols-[minmax(340px,0.9fr)_minmax(420px,1.1fr)]">
           <section className="space-y-5 rounded border border-stone-200 bg-white p-5 shadow-soft">
-            <div>
-              <FieldLabel icon={KeyRound}>OpenAI API key</FieldLabel>
-              <input
-                className="input"
-                onChange={(event) => setApiKey(event.target.value)}
-                placeholder="sk-..."
-                type="password"
-                value={apiKey}
-              />
-              <p className="mt-2 text-xs text-stone-500">Stored in sessionStorage and sent only as the request header.</p>
-            </div>
-
             <div>
               <FieldLabel icon={FileText}>Job description</FieldLabel>
               <textarea
@@ -378,7 +351,7 @@ function App() {
                   <p className="mb-2 text-xs font-bold uppercase tracking-wide text-emerald-700">Matched</p>
                   <div className="flex flex-wrap gap-2">
                     {keywordMatch.matched.length ? (
-                      keywordMatch.matched.map((keyword) => <Pill key={keyword} tone="success">{keyword}</Pill>)
+                      keywordMatch.matched.map((keyword, index) => <Pill key={`${keyword}-${index}`} tone="success">{keyword}</Pill>)
                     ) : (
                       <span className="text-sm text-stone-500">No matches yet.</span>
                     )}
@@ -388,7 +361,7 @@ function App() {
                   <p className="mb-2 text-xs font-bold uppercase tracking-wide text-red-600">Missing</p>
                   <div className="flex flex-wrap gap-2">
                     {keywordMatch.missing.length ? (
-                      keywordMatch.missing.map((keyword) => <Pill key={keyword} tone="danger">{keyword}</Pill>)
+                      keywordMatch.missing.map((keyword, index) => <Pill key={`${keyword}-${index}`} tone="danger">{keyword}</Pill>)
                     ) : (
                       <span className="text-sm text-stone-500">Missing keywords appear after parsing.</span>
                     )}
