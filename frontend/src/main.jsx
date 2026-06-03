@@ -6,16 +6,24 @@ import {
   Clipboard,
   Download,
   FileText,
+  KeyRound,
   Loader2,
+  RotateCw,
   Send,
   Sparkles,
+  Trash2,
+  Upload,
 } from "lucide-react";
 import "./styles.css";
+import { buildResumeMarkdown, bulletsToMarkdown, getKeywordMatch } from "./utils";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
 
 const JD_STORAGE_KEY = "jobCopilot.jdText";
 const CV_STORAGE_KEY = "jobCopilot.cvText";
+const API_KEY_STORAGE_KEY = "jobCopilot.geminiApiKey";
+const HISTORY_STORAGE_KEY = "jobCopilot.history";
+const MAX_HISTORY_ITEMS = 5;
 
 const tabs = [
   { id: "parsed", label: "Parsed JD" },
@@ -23,36 +31,18 @@ const tabs = [
   { id: "cover", label: "Cover Letter" },
 ];
 
-function normalizeTerm(value) {
-  return value.toLowerCase().replace(/[^a-z0-9+#.\s-]/g, "").trim();
-}
+async function apiPost(path, body, signal, apiKey = "") {
+  const headers = {
+    "Content-Type": "application/json",
+  };
 
-function getKeywordMatch(keywords, cvText) {
-  const normalizedCv = normalizeTerm(cvText);
-  const uniqueKeywords = Array.from(
-    new Set((keywords ?? []).map(normalizeTerm).filter(Boolean)),
-  );
-
-  if (uniqueKeywords.length === 0) {
-    return { score: 0, matched: [], missing: [] };
+  if (apiKey.trim()) {
+    headers["X-Gemini-API-Key"] = apiKey.trim();
   }
 
-  const matched = uniqueKeywords.filter((keyword) => normalizedCv.includes(keyword));
-  const missing = uniqueKeywords.filter((keyword) => !normalizedCv.includes(keyword));
-
-  return {
-    score: Math.round((matched.length / uniqueKeywords.length) * 100),
-    matched,
-    missing,
-  };
-}
-
-async function apiPost(path, body, signal) {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
+    headers,
     body: JSON.stringify(body),
     signal,
   });
@@ -77,10 +67,6 @@ function triggerDownload(filename, blob) {
 
 function downloadTextFile(filename, text) {
   triggerDownload(filename, new Blob([text], { type: "text/plain;charset=utf-8" }));
-}
-
-function bulletsToMarkdown(bullets) {
-  return bullets.map((bullet) => `- ${bullet}`).join("\n");
 }
 
 // Returns true on success so callers can surface a fallback message when the
@@ -120,6 +106,28 @@ async function downloadDocx(filename, text) {
   const doc = new Document({ sections: [{ children: paragraphs }] });
   const blob = await Packer.toBlob(doc);
   triggerDownload(filename, blob);
+}
+
+async function readTextFile(file) {
+  const allowedExtensions = /\.(txt|md|markdown|csv|rtf)$/i;
+  if (!file.type.startsWith("text/") && !allowedExtensions.test(file.name)) {
+    throw new Error("Upload a plain text, Markdown, CSV, or RTF file.");
+  }
+
+  return file.text();
+}
+
+function loadStoredJson(key, fallback) {
+  try {
+    return JSON.parse(localStorage.getItem(key)) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function getRunTitle(parsedJD) {
+  if (!parsedJD) return "Untitled application";
+  return [parsedJD.role_title, parsedJD.company_name].filter(Boolean).join(" at ");
 }
 
 function FieldLabel({ icon: Icon, children }) {
@@ -218,7 +226,16 @@ function ParsedOutput({ parsedJD, loading }) {
   );
 }
 
-function TailoredOutput({ tailored, loading, onDownloadTxt, onCopyMarkdown, copied }) {
+function TailoredOutput({
+  tailored,
+  loading,
+  onDownloadDocx,
+  onDownloadMarkdown,
+  onDownloadTxt,
+  onCopyMarkdown,
+  onRegenerate,
+  copied,
+}) {
   if (loading && !tailored) {
     return <LoadingState text="Tailoring your resume bullets…" />;
   }
@@ -229,13 +246,25 @@ function TailoredOutput({ tailored, loading, onDownloadTxt, onCopyMarkdown, copi
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap justify-end gap-2">
+        <button className="icon-button w-auto gap-2 px-3" onClick={onRegenerate} type="button">
+          <RotateCw size={16} />
+          Regenerate
+        </button>
         <button className="icon-button w-auto gap-2 px-3" onClick={onCopyMarkdown} type="button">
           {copied ? <Check size={16} /> : <Clipboard size={16} />}
           {copied ? "Copied" : "Copy as Markdown"}
         </button>
+        <button className="icon-button w-auto gap-2 px-3" onClick={onDownloadMarkdown} type="button">
+          <Download size={16} />
+          Download .md
+        </button>
         <button className="icon-button w-auto gap-2 px-3" onClick={onDownloadTxt} type="button">
           <Download size={16} />
           Download .txt
+        </button>
+        <button className="icon-button w-auto gap-2 px-3" onClick={onDownloadDocx} type="button">
+          <Download size={16} />
+          Download .docx
         </button>
       </div>
 
@@ -269,7 +298,7 @@ function TailoredOutput({ tailored, loading, onDownloadTxt, onCopyMarkdown, copi
   );
 }
 
-function CoverLetterOutput({ value, onChange, onCopy, copied, loading, onDownloadDocx }) {
+function CoverLetterOutput({ value, onChange, onCopy, copied, loading, onDownloadDocx, onRegenerate }) {
   if (loading && !value) {
     return <LoadingState text="Drafting your cover letter…" />;
   }
@@ -280,6 +309,10 @@ function CoverLetterOutput({ value, onChange, onCopy, copied, loading, onDownloa
   return (
     <div className="space-y-3">
       <div className="flex justify-end gap-2">
+        <button className="icon-button w-auto gap-2 px-3" onClick={onRegenerate} type="button">
+          <RotateCw size={16} />
+          Regenerate
+        </button>
         <button className="icon-button w-auto gap-2 px-3" onClick={onCopy} type="button">
           {copied ? <Check size={16} /> : <Clipboard size={16} />}
           {copied ? "Copied" : "Copy"}
@@ -318,6 +351,9 @@ function LoadingState({ text }) {
 function App() {
   const [jdText, setJdText] = useState(() => localStorage.getItem(JD_STORAGE_KEY) ?? "");
   const [cvText, setCvText] = useState(() => localStorage.getItem(CV_STORAGE_KEY) ?? "");
+  const [geminiApiKey, setGeminiApiKey] = useState(
+    () => sessionStorage.getItem(API_KEY_STORAGE_KEY) ?? "",
+  );
   const [parsedJD, setParsedJD] = useState(null);
   const [tailored, setTailored] = useState(null);
   const [coverLetter, setCoverLetter] = useState("");
@@ -326,6 +362,7 @@ function App() {
   const [error, setError] = useState("");
   const [coverCopied, setCoverCopied] = useState(false);
   const [bulletsCopied, setBulletsCopied] = useState(false);
+  const [history, setHistory] = useState(() => loadStoredJson(HISTORY_STORAGE_KEY, []));
 
   const abortRef = useRef(null);
 
@@ -337,6 +374,14 @@ function App() {
     localStorage.setItem(CV_STORAGE_KEY, cvText);
   }, [cvText]);
 
+  useEffect(() => {
+    sessionStorage.setItem(API_KEY_STORAGE_KEY, geminiApiKey);
+  }, [geminiApiKey]);
+
+  useEffect(() => {
+    localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(history));
+  }, [history]);
+
   // Abort any in-flight requests if the component unmounts.
   useEffect(() => () => abortRef.current?.abort(), []);
 
@@ -346,6 +391,77 @@ function App() {
     () => getKeywordMatch(parsedJD?.keywords ?? [], cvText),
     [parsedJD, cvText],
   );
+
+  function saveRun(nextParsedJD, nextTailored, nextCoverLetter) {
+    if (!nextParsedJD || !nextTailored || !nextCoverLetter) return;
+
+    const item = {
+      id: `${Date.now()}`,
+      savedAt: new Date().toISOString(),
+      title: getRunTitle(nextParsedJD),
+      jdText,
+      cvText,
+      parsedJD: nextParsedJD,
+      tailored: nextTailored,
+      coverLetter: nextCoverLetter,
+    };
+
+    setHistory((prev) => [item, ...prev.filter((run) => run.title !== item.title)].slice(0, MAX_HISTORY_ITEMS));
+  }
+
+  function loadRun(run) {
+    setJdText(run.jdText);
+    setCvText(run.cvText);
+    setParsedJD(run.parsedJD);
+    setTailored(run.tailored);
+    setCoverLetter(run.coverLetter);
+    setActiveTab("parsed");
+    setError("");
+  }
+
+  async function handleFileUpload(event, setter) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+
+    try {
+      setter(await readTextFile(file));
+    } catch (uploadError) {
+      setError(uploadError.message);
+    }
+  }
+
+  async function regenerateTailoredBullets() {
+    if (!parsedJD || !cvText.trim()) return;
+    setError("");
+    setLoading((prev) => ({ ...prev, tailor: true }));
+
+    try {
+      const result = await apiPost("/tailor-cv", { cv_text: cvText, parsed_jd: parsedJD }, undefined, geminiApiKey);
+      setTailored(result);
+      saveRun(parsedJD, result, coverLetter);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setLoading((prev) => ({ ...prev, tailor: false }));
+    }
+  }
+
+  async function regenerateCoverLetter() {
+    if (!parsedJD || !cvText.trim()) return;
+    setError("");
+    setLoading((prev) => ({ ...prev, cover: true }));
+
+    try {
+      const result = await apiPost("/cover-letter", { cv_text: cvText, parsed_jd: parsedJD }, undefined, geminiApiKey);
+      setCoverLetter(result.cover_letter);
+      saveRun(parsedJD, tailored, result.cover_letter);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setLoading((prev) => ({ ...prev, cover: false }));
+    }
+  }
 
   async function handleAnalyze() {
     setError("");
@@ -371,7 +487,7 @@ function App() {
 
     let parsed;
     try {
-      parsed = await apiPost("/parse-jd", { text: jdText }, signal);
+      parsed = await apiPost("/parse-jd", { text: jdText }, signal, geminiApiKey);
     } catch (requestError) {
       if (requestError.name !== "AbortError") {
         setError(requestError.message);
@@ -388,27 +504,32 @@ function App() {
     setParsedJD(parsed);
     setLoading((prev) => ({ ...prev, parse: false }));
 
-    apiPost("/tailor-cv", { cv_text: cvText, parsed_jd: parsed }, signal)
-      .then((result) => {
-        if (!signal.aborted) setTailored(result);
-      })
-      .catch((requestError) => {
-        if (requestError.name !== "AbortError") setError(requestError.message);
-      })
-      .finally(() => {
-        if (!signal.aborted) setLoading((prev) => ({ ...prev, tailor: false }));
-      });
+    const tailorPromise = apiPost("/tailor-cv", { cv_text: cvText, parsed_jd: parsed }, signal, geminiApiKey);
+    const coverPromise = apiPost("/cover-letter", { cv_text: cvText, parsed_jd: parsed }, signal, geminiApiKey);
+    const [tailorResult, coverResult] = await Promise.allSettled([tailorPromise, coverPromise]);
 
-    apiPost("/cover-letter", { cv_text: cvText, parsed_jd: parsed }, signal)
-      .then((result) => {
-        if (!signal.aborted) setCoverLetter(result.cover_letter);
-      })
-      .catch((requestError) => {
-        if (requestError.name !== "AbortError") setError(requestError.message);
-      })
-      .finally(() => {
-        if (!signal.aborted) setLoading((prev) => ({ ...prev, cover: false }));
-      });
+    if (signal.aborted) return;
+
+    let nextTailored = null;
+    let nextCoverLetter = "";
+
+    if (tailorResult.status === "fulfilled") {
+      nextTailored = tailorResult.value;
+      setTailored(nextTailored);
+    } else if (tailorResult.reason.name !== "AbortError") {
+      setError(tailorResult.reason.message);
+    }
+    setLoading((prev) => ({ ...prev, tailor: false }));
+
+    if (coverResult.status === "fulfilled") {
+      nextCoverLetter = coverResult.value.cover_letter;
+      setCoverLetter(nextCoverLetter);
+    } else if (coverResult.reason.name !== "AbortError") {
+      setError(coverResult.reason.message);
+    }
+    setLoading((prev) => ({ ...prev, cover: false }));
+
+    saveRun(parsed, nextTailored, nextCoverLetter);
   }
 
   async function handleCopyCoverLetter() {
@@ -437,6 +558,16 @@ function App() {
     downloadTextFile("tailored-bullets.txt", tailored.tailored_bullets.join("\n"));
   }
 
+  function handleDownloadResumeMarkdown() {
+    if (!tailored) return;
+    downloadTextFile("tailored-resume.md", buildResumeMarkdown(tailored));
+  }
+
+  async function handleDownloadResumeDocx() {
+    if (!tailored) return;
+    await downloadDocx("tailored-resume-bullets.docx", buildResumeMarkdown(tailored));
+  }
+
   async function handleDownloadCoverLetter() {
     if (!coverLetter) return;
     await downloadDocx("cover-letter.docx", coverLetter);
@@ -459,6 +590,17 @@ function App() {
         <div className="grid flex-1 gap-6 lg:grid-cols-[minmax(340px,0.9fr)_minmax(420px,1.1fr)]">
           <section className="space-y-5 rounded border border-stone-200 bg-white p-5 shadow-soft">
             <div>
+              <FieldLabel icon={KeyRound}>Gemini API key</FieldLabel>
+              <input
+                className="input"
+                onChange={(event) => setGeminiApiKey(event.target.value)}
+                placeholder="Optional if the backend has GEMINI_API_KEY"
+                type="password"
+                value={geminiApiKey}
+              />
+            </div>
+
+            <div>
               <FieldLabel icon={FileText}>Job description</FieldLabel>
               <textarea
                 className="input min-h-[220px] resize-y leading-6"
@@ -466,6 +608,16 @@ function App() {
                 placeholder="Paste the job description here..."
                 value={jdText}
               />
+              <label className="mt-2 inline-flex cursor-pointer items-center gap-2 text-sm font-semibold text-moss hover:text-ink">
+                <Upload size={15} />
+                Import text file
+                <input
+                  accept=".txt,.md,.markdown,.csv,.rtf,text/*"
+                  className="sr-only"
+                  onChange={(event) => handleFileUpload(event, setJdText)}
+                  type="file"
+                />
+              </label>
             </div>
 
             <div>
@@ -476,6 +628,16 @@ function App() {
                 placeholder="Paste your CV text here..."
                 value={cvText}
               />
+              <label className="mt-2 inline-flex cursor-pointer items-center gap-2 text-sm font-semibold text-moss hover:text-ink">
+                <Upload size={15} />
+                Import text file
+                <input
+                  accept=".txt,.md,.markdown,.csv,.rtf,text/*"
+                  className="sr-only"
+                  onChange={(event) => handleFileUpload(event, setCvText)}
+                  type="file"
+                />
+              </label>
             </div>
 
             {error && (
@@ -485,10 +647,41 @@ function App() {
               </div>
             )}
 
-            <button className="primary-button" onClick={handleAnalyze} type="button">
+            <button className="primary-button" disabled={isAnalyzing} onClick={handleAnalyze} type="button">
               {isAnalyzing ? <Loader2 className="animate-spin" size={18} /> : <Send size={18} />}
               {isAnalyzing ? "Analyzing" : "Analyze"}
             </button>
+
+            {history.length > 0 && (
+              <section className="border-t border-stone-200 pt-5">
+                <div className="mb-3 flex items-center justify-between gap-3">
+                  <h2 className="text-xs font-bold uppercase tracking-wide text-moss">Saved runs</h2>
+                  <button
+                    className="icon-button w-auto gap-2 px-3"
+                    onClick={() => setHistory([])}
+                    type="button"
+                  >
+                    <Trash2 size={15} />
+                    Clear
+                  </button>
+                </div>
+                <div className="space-y-2">
+                  {history.map((run) => (
+                    <button
+                      className="w-full rounded border border-stone-200 bg-paper p-3 text-left transition hover:border-leaf hover:bg-white"
+                      key={run.id}
+                      onClick={() => loadRun(run)}
+                      type="button"
+                    >
+                      <span className="block text-sm font-semibold text-ink">{run.title}</span>
+                      <span className="mt-1 block text-xs text-stone-500">
+                        {new Date(run.savedAt).toLocaleString()}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
           </section>
 
           <section className="flex min-h-[760px] flex-col rounded border border-stone-200 bg-white p-5 shadow-soft">
@@ -549,7 +742,10 @@ function App() {
                   tailored={tailored}
                   loading={loading.tailor}
                   onCopyMarkdown={handleCopyBulletsMarkdown}
+                  onDownloadDocx={handleDownloadResumeDocx}
+                  onDownloadMarkdown={handleDownloadResumeMarkdown}
                   onDownloadTxt={handleDownloadBulletsTxt}
+                  onRegenerate={regenerateTailoredBullets}
                   copied={bulletsCopied}
                 />
               )}
@@ -560,6 +756,7 @@ function App() {
                   onChange={setCoverLetter}
                   onCopy={handleCopyCoverLetter}
                   onDownloadDocx={handleDownloadCoverLetter}
+                  onRegenerate={regenerateCoverLetter}
                   value={coverLetter}
                 />
               )}
