@@ -26,7 +26,7 @@ from starlette.responses import JSONResponse
 limiter = Limiter(key_func=get_remote_address)
 
 DEFAULT_GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.0-flash")
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
 
 app = FastAPI(title="Job Application Copilot API")
 app.state.limiter = limiter

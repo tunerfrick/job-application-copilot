@@ -17,7 +17,7 @@ Fill `GEMINI_API_KEY` in ignored `.env` only for local development. In deployed 
 ## Environment
 
 - `GEMINI_API_KEY`: optional at startup; required for AI endpoints unless the request sends `X-Gemini-API-Key`.
-- `GEMINI_MODEL`: optional, defaults to `gemini-2.0-flash`.
+- `GEMINI_MODEL`: optional, defaults to `gemini-2.5-flash`.
 - `ALLOWED_ORIGINS`: comma-separated frontend origins, defaults to `http://localhost:5173`.
 
 ## Test

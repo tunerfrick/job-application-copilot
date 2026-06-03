@@ -34,7 +34,7 @@ Open `http://localhost:5173`.
 ## Configuration
 
 - Backend: `GEMINI_API_KEY` is optional at startup but required before AI endpoints can run unless the frontend sends `X-Gemini-API-Key`.
-- Backend: `GEMINI_MODEL` defaults to `gemini-2.0-flash`.
+- Backend: `GEMINI_MODEL` defaults to `gemini-2.5-flash`.
 - Backend: `ALLOWED_ORIGINS` should include the deployed frontend URL.
 - Frontend: `VITE_API_BASE_URL` points to the deployed backend.
 
