@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   AlertCircle,
   Check,
   Clipboard,
+  Download,
   FileText,
   Loader2,
   Send,
@@ -13,22 +14,14 @@ import "./styles.css";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
 
+const JD_STORAGE_KEY = "jobCopilot.jdText";
+const CV_STORAGE_KEY = "jobCopilot.cvText";
+
 const tabs = [
   { id: "parsed", label: "Parsed JD" },
   { id: "tailored", label: "Tailored CV" },
   { id: "cover", label: "Cover Letter" },
 ];
-
-const emptyParsedJD = {
-  role_title: "",
-  company_name: "",
-  required_skills: [],
-  nice_to_have_skills: [],
-  keywords: [],
-  tone: "",
-  seniority: "",
-  key_responsibilities: [],
-};
 
 function normalizeTerm(value) {
   return value.toLowerCase().replace(/[^a-z0-9+#.\s-]/g, "").trim();
@@ -54,13 +47,14 @@ function getKeywordMatch(keywords, cvText) {
   };
 }
 
-async function apiPost(path, body) {
+async function apiPost(path, body, signal) {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
     },
     body: JSON.stringify(body),
+    signal,
   });
 
   const data = await response.json().catch(() => ({}));
@@ -68,6 +62,64 @@ async function apiPost(path, body) {
     throw new Error(data.detail || "Request failed");
   }
   return data;
+}
+
+function triggerDownload(filename, blob) {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  URL.revokeObjectURL(url);
+}
+
+function downloadTextFile(filename, text) {
+  triggerDownload(filename, new Blob([text], { type: "text/plain;charset=utf-8" }));
+}
+
+function bulletsToMarkdown(bullets) {
+  return bullets.map((bullet) => `- ${bullet}`).join("\n");
+}
+
+// Returns true on success so callers can surface a fallback message when the
+// browser denies clipboard access (insecure context, permissions, etc.).
+async function copyText(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Permission denied or unavailable — fall through to the legacy path.
+  }
+
+  try {
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.setAttribute("readonly", "");
+    textarea.style.position = "fixed";
+    textarea.style.opacity = "0";
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+async function downloadDocx(filename, text) {
+  // Loaded on demand so the ~350 kB docx library stays out of the initial bundle.
+  const { Document, Packer, Paragraph, TextRun } = await import("docx");
+  const paragraphs = text
+    .split("\n")
+    .map((line) => new Paragraph({ children: [new TextRun(line)] }));
+  const doc = new Document({ sections: [{ children: paragraphs }] });
+  const blob = await Packer.toBlob(doc);
+  triggerDownload(filename, blob);
 }
 
 function FieldLabel({ icon: Icon, children }) {
@@ -103,7 +155,10 @@ function Section({ title, children }) {
   );
 }
 
-function ParsedOutput({ parsedJD }) {
+function ParsedOutput({ parsedJD, loading }) {
+  if (loading && !parsedJD) {
+    return <LoadingState text="Parsing the job description…" />;
+  }
   if (!parsedJD) {
     return <EmptyState text="Parse a job description to see structured hiring signals." />;
   }
@@ -163,13 +218,27 @@ function ParsedOutput({ parsedJD }) {
   );
 }
 
-function TailoredOutput({ tailored }) {
+function TailoredOutput({ tailored, loading, onDownloadTxt, onCopyMarkdown, copied }) {
+  if (loading && !tailored) {
+    return <LoadingState text="Tailoring your resume bullets…" />;
+  }
   if (!tailored) {
     return <EmptyState text="Tailored resume bullets will appear after analysis completes." />;
   }
 
   return (
     <div className="space-y-6">
+      <div className="flex flex-wrap justify-end gap-2">
+        <button className="icon-button w-auto gap-2 px-3" onClick={onCopyMarkdown} type="button">
+          {copied ? <Check size={16} /> : <Clipboard size={16} />}
+          {copied ? "Copied" : "Copy as Markdown"}
+        </button>
+        <button className="icon-button w-auto gap-2 px-3" onClick={onDownloadTxt} type="button">
+          <Download size={16} />
+          Download .txt
+        </button>
+      </div>
+
       <Section title="Tailored Bullets">
         <ul className="space-y-2">
           {tailored.tailored_bullets.map((bullet, index) => (
@@ -200,17 +269,24 @@ function TailoredOutput({ tailored }) {
   );
 }
 
-function CoverLetterOutput({ value, onChange, onCopy, copied }) {
+function CoverLetterOutput({ value, onChange, onCopy, copied, loading, onDownloadDocx }) {
+  if (loading && !value) {
+    return <LoadingState text="Drafting your cover letter…" />;
+  }
   if (!value) {
     return <EmptyState text="Your editable cover letter draft will appear here." />;
   }
 
   return (
     <div className="space-y-3">
-      <div className="flex justify-end">
+      <div className="flex justify-end gap-2">
         <button className="icon-button w-auto gap-2 px-3" onClick={onCopy} type="button">
           {copied ? <Check size={16} /> : <Clipboard size={16} />}
           {copied ? "Copied" : "Copy"}
+        </button>
+        <button className="icon-button w-auto gap-2 px-3" onClick={onDownloadDocx} type="button">
+          <Download size={16} />
+          Download .docx
         </button>
       </div>
       <textarea
@@ -230,16 +306,41 @@ function EmptyState({ text }) {
   );
 }
 
+function LoadingState({ text }) {
+  return (
+    <div className="flex min-h-[360px] flex-col items-center justify-center gap-3 rounded border border-dashed border-stone-300 bg-white/70 p-8 text-center text-sm text-stone-500">
+      <Loader2 className="animate-spin" size={20} />
+      {text}
+    </div>
+  );
+}
+
 function App() {
-  const [jdText, setJdText] = useState("");
-  const [cvText, setCvText] = useState("");
+  const [jdText, setJdText] = useState(() => localStorage.getItem(JD_STORAGE_KEY) ?? "");
+  const [cvText, setCvText] = useState(() => localStorage.getItem(CV_STORAGE_KEY) ?? "");
   const [parsedJD, setParsedJD] = useState(null);
   const [tailored, setTailored] = useState(null);
   const [coverLetter, setCoverLetter] = useState("");
   const [activeTab, setActiveTab] = useState("parsed");
-  const [isLoading, setIsLoading] = useState(false);
+  const [loading, setLoading] = useState({ parse: false, tailor: false, cover: false });
   const [error, setError] = useState("");
-  const [copied, setCopied] = useState(false);
+  const [coverCopied, setCoverCopied] = useState(false);
+  const [bulletsCopied, setBulletsCopied] = useState(false);
+
+  const abortRef = useRef(null);
+
+  useEffect(() => {
+    localStorage.setItem(JD_STORAGE_KEY, jdText);
+  }, [jdText]);
+
+  useEffect(() => {
+    localStorage.setItem(CV_STORAGE_KEY, cvText);
+  }, [cvText]);
+
+  // Abort any in-flight requests if the component unmounts.
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  const isAnalyzing = loading.parse || loading.tailor || loading.cover;
 
   const keywordMatch = useMemo(
     () => getKeywordMatch(parsedJD?.keywords ?? [], cvText),
@@ -248,41 +349,97 @@ function App() {
 
   async function handleAnalyze() {
     setError("");
-    setCopied(false);
+    setCoverCopied(false);
+    setBulletsCopied(false);
 
     if (!jdText.trim() || !cvText.trim()) {
       setError("Paste both the job description and your CV.");
       return;
     }
 
-    setIsLoading(true);
+    // Cancel a previous run so rapid re-clicks don't stack overlapping requests.
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const { signal } = controller;
+
     setParsedJD(null);
     setTailored(null);
     setCoverLetter("");
     setActiveTab("parsed");
+    setLoading({ parse: true, tailor: true, cover: true });
 
+    let parsed;
     try {
-      const parsed = await apiPost("/parse-jd", { text: jdText });
-      setParsedJD(parsed);
-
-      const [tailoredResult, coverResult] = await Promise.all([
-        apiPost("/tailor-cv", { cv_text: cvText, parsed_jd: parsed }),
-        apiPost("/cover-letter", { cv_text: cvText, parsed_jd: parsed }),
-      ]);
-
-      setTailored(tailoredResult);
-      setCoverLetter(coverResult.cover_letter);
+      parsed = await apiPost("/parse-jd", { text: jdText }, signal);
     } catch (requestError) {
-      setError(requestError.message);
-    } finally {
-      setIsLoading(false);
+      if (requestError.name !== "AbortError") {
+        setError(requestError.message);
+        setLoading({ parse: false, tailor: false, cover: false });
+      }
+      return;
     }
+
+    if (signal.aborted) {
+      return;
+    }
+
+    // Surface the parsed JD immediately; tailor + cover letter keep loading.
+    setParsedJD(parsed);
+    setLoading((prev) => ({ ...prev, parse: false }));
+
+    apiPost("/tailor-cv", { cv_text: cvText, parsed_jd: parsed }, signal)
+      .then((result) => {
+        if (!signal.aborted) setTailored(result);
+      })
+      .catch((requestError) => {
+        if (requestError.name !== "AbortError") setError(requestError.message);
+      })
+      .finally(() => {
+        if (!signal.aborted) setLoading((prev) => ({ ...prev, tailor: false }));
+      });
+
+    apiPost("/cover-letter", { cv_text: cvText, parsed_jd: parsed }, signal)
+      .then((result) => {
+        if (!signal.aborted) setCoverLetter(result.cover_letter);
+      })
+      .catch((requestError) => {
+        if (requestError.name !== "AbortError") setError(requestError.message);
+      })
+      .finally(() => {
+        if (!signal.aborted) setLoading((prev) => ({ ...prev, cover: false }));
+      });
   }
 
   async function handleCopyCoverLetter() {
-    await navigator.clipboard.writeText(coverLetter);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1600);
+    const ok = await copyText(coverLetter);
+    if (ok) {
+      setCoverCopied(true);
+      setTimeout(() => setCoverCopied(false), 1600);
+    } else {
+      setError("Couldn't access the clipboard. Select the text and copy manually.");
+    }
+  }
+
+  async function handleCopyBulletsMarkdown() {
+    if (!tailored) return;
+    const ok = await copyText(bulletsToMarkdown(tailored.tailored_bullets));
+    if (ok) {
+      setBulletsCopied(true);
+      setTimeout(() => setBulletsCopied(false), 1600);
+    } else {
+      setError("Couldn't access the clipboard. Select the text and copy manually.");
+    }
+  }
+
+  function handleDownloadBulletsTxt() {
+    if (!tailored) return;
+    downloadTextFile("tailored-bullets.txt", tailored.tailored_bullets.join("\n"));
+  }
+
+  async function handleDownloadCoverLetter() {
+    if (!coverLetter) return;
+    await downloadDocx("cover-letter.docx", coverLetter);
   }
 
   return (
@@ -295,7 +452,7 @@ function App() {
           </div>
           <div className="flex items-center gap-2 rounded border border-stone-200 bg-white px-3 py-2 text-sm text-stone-600 shadow-soft">
             <Sparkles size={16} className="text-amber" />
-            GPT-4o structured outputs
+            Gemini Flash structured outputs
           </div>
         </header>
 
@@ -328,9 +485,9 @@ function App() {
               </div>
             )}
 
-            <button className="primary-button" disabled={isLoading} onClick={handleAnalyze} type="button">
-              {isLoading ? <Loader2 className="animate-spin" size={18} /> : <Send size={18} />}
-              {isLoading ? "Analyzing" : "Analyze"}
+            <button className="primary-button" onClick={handleAnalyze} type="button">
+              {isAnalyzing ? <Loader2 className="animate-spin" size={18} /> : <Send size={18} />}
+              {isAnalyzing ? "Analyzing" : "Analyze"}
             </button>
           </section>
 
@@ -386,13 +543,23 @@ function App() {
             </div>
 
             <div className="flex-1 overflow-auto pr-1">
-              {activeTab === "parsed" && <ParsedOutput parsedJD={parsedJD} />}
-              {activeTab === "tailored" && <TailoredOutput tailored={tailored} />}
+              {activeTab === "parsed" && <ParsedOutput parsedJD={parsedJD} loading={loading.parse} />}
+              {activeTab === "tailored" && (
+                <TailoredOutput
+                  tailored={tailored}
+                  loading={loading.tailor}
+                  onCopyMarkdown={handleCopyBulletsMarkdown}
+                  onDownloadTxt={handleDownloadBulletsTxt}
+                  copied={bulletsCopied}
+                />
+              )}
               {activeTab === "cover" && (
                 <CoverLetterOutput
-                  copied={copied}
+                  copied={coverCopied}
+                  loading={loading.cover}
                   onChange={setCoverLetter}
                   onCopy={handleCopyCoverLetter}
+                  onDownloadDocx={handleDownloadCoverLetter}
                   value={coverLetter}
                 />
               )}
