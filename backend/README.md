@@ -1,6 +1,6 @@
 # Job Application Copilot Backend
 
-FastAPI backend for parsing job descriptions, tailoring CV bullets, and drafting cover letters with OpenAI structured outputs.
+FastAPI backend for parsing job descriptions, tailoring CV bullets, and drafting cover letters with Gemini structured outputs.
 
 ## Local development
 
@@ -11,4 +11,4 @@ pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8000
 ```
 
-The frontend sends the user's OpenAI key in the `X-API-Key` header. The backend does not store it.
+The frontend sends the user's Gemini key in the `X-Gemini-API-Key` header. The backend does not store it.
