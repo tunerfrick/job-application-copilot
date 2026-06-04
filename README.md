@@ -1,6 +1,6 @@
 # Job Application Copilot
 
-Single-repo FastAPI + React app for tailoring job applications with the user's own Gemini API key.
+Paste a job description, upload your CV, and get tailored resume bullets and a cover letter in seconds - powered by Gemini AI and your own API key. Built for job seekers who want to move fast without sounding generic. FastAPI handles the AI logic server-side; a lightweight React frontend keeps the workflow friction-free.
 
 ## Tech Stack
 
