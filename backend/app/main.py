@@ -1,8 +1,10 @@
+import os
 from typing import Literal
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from openai import OpenAI
+from google import genai
+from google.genai import types
 from pydantic import BaseModel, Field
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
@@ -13,16 +15,18 @@ from starlette.responses import JSONResponse
 
 limiter = Limiter(key_func=get_remote_address)
 
+client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+
 app = FastAPI(title="Job Application Copilot API")
 app.state.limiter = limiter
 app.add_middleware(SlowAPIMiddleware)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origins=os.environ.get("ALLOWED_ORIGINS", "http://localhost:5173").split(","),
     allow_credentials=True,
     allow_methods=["POST", "OPTIONS"],
-    allow_headers=["Content-Type", "X-API-Key"],
+    allow_headers=["Content-Type"],
 )
 
 
@@ -35,7 +39,7 @@ async def rate_limit_handler(request: Request, exc: RateLimitExceeded) -> JSONRe
 
 
 class ParseJDRequest(BaseModel):
-    text: str = Field(..., min_length=20)
+    text: str = Field(..., min_length=20, max_length=50000)
 
 
 class ParsedJD(BaseModel):
@@ -50,7 +54,7 @@ class ParsedJD(BaseModel):
 
 
 class TailorCVRequest(BaseModel):
-    cv_text: str = Field(..., min_length=20)
+    cv_text: str = Field(..., min_length=20, max_length=50000)
     parsed_jd: ParsedJD
 
 
@@ -65,7 +69,7 @@ class TailoredCVResponse(BaseModel):
 
 
 class CoverLetterRequest(BaseModel):
-    cv_text: str = Field(..., min_length=20)
+    cv_text: str = Field(..., min_length=20, max_length=50000)
     parsed_jd: ParsedJD
 
 
@@ -73,30 +77,34 @@ class CoverLetterResponse(BaseModel):
     cover_letter: str
 
 
-def get_openai_client(x_api_key: str | None = Header(default=None)) -> OpenAI:
-    if not x_api_key:
-        raise HTTPException(status_code=401, detail="Missing X-API-Key header")
-    return OpenAI(api_key=x_api_key)
-
-
-def parse_with_openai(
-    client: OpenAI,
+def parse_with_gemini(
     *,
     messages: list[dict[str, str]],
     response_format: type[BaseModel],
 ) -> BaseModel:
+    system_instruction = "\n\n".join(
+        message["content"] for message in messages if message["role"] == "system"
+    )
+    contents = "\n\n".join(
+        message["content"] for message in messages if message["role"] == "user"
+    )
+
     try:
-        completion = client.beta.chat.completions.parse(
-            model="gpt-4o-2024-08-06",
-            messages=messages,
-            response_format=response_format,
+        response = client.models.generate_content(
+            model="gemini-2.0-flash",
+            contents=contents,
+            config=types.GenerateContentConfig(
+                system_instruction=system_instruction,
+                response_mime_type="application/json",
+                response_schema=response_format,
+            ),
         )
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"OpenAI request failed: {exc}") from exc
+        raise HTTPException(status_code=502, detail="AI request failed") from exc
 
-    parsed = completion.choices[0].message.parsed
+    parsed = response.parsed
     if parsed is None:
-        raise HTTPException(status_code=502, detail="OpenAI returned an empty parsed response")
+        raise HTTPException(status_code=502, detail="AI returned an empty parsed response")
     return parsed
 
 
@@ -110,10 +118,8 @@ def health() -> dict[str, Literal["ok"]]:
 def parse_jd(
     request: Request,
     payload: ParseJDRequest,
-    client: OpenAI = Depends(get_openai_client),
 ) -> ParsedJD:
-    parsed = parse_with_openai(
-        client,
+    parsed = parse_with_gemini(
         messages=[
             {
                 "role": "system",
@@ -134,10 +140,8 @@ def parse_jd(
 def tailor_cv(
     request: Request,
     payload: TailorCVRequest,
-    client: OpenAI = Depends(get_openai_client),
 ) -> TailoredCVResponse:
-    parsed = parse_with_openai(
-        client,
+    parsed = parse_with_gemini(
         messages=[
             {
                 "role": "system",
@@ -164,10 +168,8 @@ def tailor_cv(
 def cover_letter(
     request: Request,
     payload: CoverLetterRequest,
-    client: OpenAI = Depends(get_openai_client),
 ) -> CoverLetterResponse:
-    parsed = parse_with_openai(
-        client,
+    parsed = parse_with_gemini(
         messages=[
             {
                 "role": "system",
