@@ -1,6 +1,10 @@
 import os
 from typing import Literal
 
+from dotenv import load_dotenv
+
+load_dotenv()  # loads backend/.env when running locally; no-op in production
+
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from google import genai
