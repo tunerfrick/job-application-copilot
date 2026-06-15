@@ -9,6 +9,8 @@ import {
   Loader2,
   Send,
   Sparkles,
+  Target,
+  Zap,
 } from "lucide-react";
 import "./styles.css";
 
@@ -83,8 +85,6 @@ function bulletsToMarkdown(bullets) {
   return bullets.map((bullet) => `- ${bullet}`).join("\n");
 }
 
-// Returns true on success so callers can surface a fallback message when the
-// browser denies clipboard access (insecure context, permissions, etc.).
 async function copyText(text) {
   try {
     if (navigator.clipboard && window.isSecureContext) {
@@ -92,7 +92,7 @@ async function copyText(text) {
       return true;
     }
   } catch {
-    // Permission denied or unavailable — fall through to the legacy path.
+    // fall through to legacy path
   }
 
   try {
@@ -112,7 +112,6 @@ async function copyText(text) {
 }
 
 async function downloadDocx(filename, text) {
-  // Loaded on demand so the ~350 kB docx library stays out of the initial bundle.
   const { Document, Packer, Paragraph, TextRun } = await import("docx");
   const paragraphs = text
     .split("\n")
@@ -122,10 +121,61 @@ async function downloadDocx(filename, text) {
   triggerDownload(filename, blob);
 }
 
+// ─── Score ring ─────────────────────────────────────────────────────────────
+
+function ScoreRing({ score }) {
+  const radius = 36;
+  const circumference = 2 * Math.PI * radius;
+  const offset = circumference - (score / 100) * circumference;
+
+  const color =
+    score >= 70 ? "#6d8b63" : score >= 40 ? "#d99f45" : "#d46a5c";
+
+  return (
+    <svg width="96" height="96" viewBox="0 0 96 96" aria-hidden="true">
+      <circle
+        cx="48"
+        cy="48"
+        r={radius}
+        fill="none"
+        stroke="#e7e5e4"
+        strokeWidth="8"
+      />
+      <circle
+        cx="48"
+        cy="48"
+        r={radius}
+        fill="none"
+        stroke={color}
+        strokeWidth="8"
+        strokeLinecap="round"
+        strokeDasharray={circumference}
+        strokeDashoffset={offset}
+        transform="rotate(-90 48 48)"
+        style={{ transition: "stroke-dashoffset 0.6s ease, stroke 0.4s ease" }}
+      />
+      <text
+        x="48"
+        y="48"
+        textAnchor="middle"
+        dominantBaseline="central"
+        fontSize="18"
+        fontWeight="800"
+        fontFamily="Plus Jakarta Sans, sans-serif"
+        fill="#17201b"
+      >
+        {score}%
+      </text>
+    </svg>
+  );
+}
+
+// ─── Shared primitives ───────────────────────────────────────────────────────
+
 function FieldLabel({ icon: Icon, children }) {
   return (
     <label className="mb-2 flex items-center gap-2 text-sm font-semibold text-ink">
-      <Icon aria-hidden="true" size={16} />
+      <Icon aria-hidden="true" size={15} className="text-moss" />
       {children}
     </label>
   );
@@ -137,23 +187,39 @@ function Pill({ children, tone = "neutral" }) {
       ? "border-red-200 bg-red-50 text-red-700"
       : tone === "success"
         ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-        : "border-stone-200 bg-white text-stone-700";
+        : tone === "amber"
+          ? "border-amber-200 bg-amber-50 text-amber-700"
+          : "border-stone-200 bg-stone-50 text-stone-700";
 
   return (
-    <span className={`rounded border px-2.5 py-1 text-xs font-medium ${classes}`}>
+    <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${classes}`}>
       {children}
     </span>
   );
 }
 
-function Section({ title, children }) {
+function Section({ title, children, icon: Icon }) {
   return (
     <section className="space-y-3">
-      <h3 className="text-sm font-bold uppercase tracking-wide text-moss">{title}</h3>
+      <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-widest text-moss">
+        {Icon && <Icon size={12} aria-hidden="true" />}
+        {title}
+      </h3>
       {children}
     </section>
   );
 }
+
+function BulletCard({ children }) {
+  return (
+    <li className="flex gap-3 rounded-xl border border-stone-100 bg-stone-50 p-3.5 text-sm leading-6 text-stone-700">
+      <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-leaf" aria-hidden="true" />
+      <span>{children}</span>
+    </li>
+  );
+}
+
+// ─── Output panels ───────────────────────────────────────────────────────────
 
 function ParsedOutput({ parsedJD, loading }) {
   if (loading && !parsedJD) {
@@ -164,14 +230,22 @@ function ParsedOutput({ parsedJD, loading }) {
   }
 
   return (
-    <div className="space-y-6">
-      <div>
-        <p className="text-xs font-bold uppercase tracking-wide text-moss">Role</p>
-        <h2 className="mt-1 text-2xl font-bold text-ink">{parsedJD.role_title}</h2>
-        <p className="mt-1 text-sm text-stone-600">{parsedJD.company_name}</p>
+    <div className="space-y-7">
+      {/* Role header */}
+      <div className="rounded-2xl bg-hero-gradient p-5 text-white">
+        <p className="text-xs font-semibold uppercase tracking-widest text-leaf/80">
+          {parsedJD.seniority}
+        </p>
+        <h2 className="mt-1 font-display text-2xl font-extrabold leading-tight">
+          {parsedJD.role_title}
+        </h2>
+        <p className="mt-1 text-sm text-white/70">{parsedJD.company_name}</p>
+        <span className="mt-3 inline-flex items-center rounded-full bg-white/10 px-2.5 py-1 text-xs font-medium text-white/90 backdrop-blur-sm">
+          {parsedJD.tone}
+        </span>
       </div>
 
-      <div className="grid gap-5 md:grid-cols-2">
+      <div className="grid gap-6 md:grid-cols-2">
         <Section title="Required Skills">
           <div className="flex flex-wrap gap-2">
             {parsedJD.required_skills.map((skill, index) => (
@@ -179,10 +253,10 @@ function ParsedOutput({ parsedJD, loading }) {
             ))}
           </div>
         </Section>
-        <Section title="Nice To Have">
+        <Section title="Nice to Have">
           <div className="flex flex-wrap gap-2">
             {parsedJD.nice_to_have_skills.map((skill, index) => (
-              <Pill key={`${skill}-${index}`}>{skill}</Pill>
+              <Pill key={`${skill}-${index}`} tone="amber">{skill}</Pill>
             ))}
           </div>
         </Section>
@@ -196,21 +270,10 @@ function ParsedOutput({ parsedJD, loading }) {
         </div>
       </Section>
 
-      <div className="grid gap-5 md:grid-cols-2">
-        <Section title="Tone">
-          <p className="text-sm leading-6 text-stone-700">{parsedJD.tone}</p>
-        </Section>
-        <Section title="Seniority">
-          <p className="text-sm leading-6 text-stone-700">{parsedJD.seniority}</p>
-        </Section>
-      </div>
-
       <Section title="Key Responsibilities">
         <ul className="space-y-2">
           {parsedJD.key_responsibilities.map((item, index) => (
-            <li className="rounded border border-stone-200 bg-white p-3 text-sm text-stone-700" key={`${item}-${index}`}>
-              {item}
-            </li>
+            <BulletCard key={`${item}-${index}`}>{item}</BulletCard>
           ))}
         </ul>
       </Section>
@@ -227,14 +290,14 @@ function TailoredOutput({ tailored, loading, onDownloadTxt, onCopyMarkdown, copi
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-7">
       <div className="flex flex-wrap justify-end gap-2">
-        <button className="icon-button w-auto gap-2 px-3" onClick={onCopyMarkdown} type="button">
-          {copied ? <Check size={16} /> : <Clipboard size={16} />}
-          {copied ? "Copied" : "Copy as Markdown"}
+        <button className="icon-button" onClick={onCopyMarkdown} type="button">
+          {copied ? <Check size={14} /> : <Clipboard size={14} />}
+          {copied ? "Copied!" : "Copy Markdown"}
         </button>
-        <button className="icon-button w-auto gap-2 px-3" onClick={onDownloadTxt} type="button">
-          <Download size={16} />
+        <button className="icon-button" onClick={onDownloadTxt} type="button">
+          <Download size={14} />
           Download .txt
         </button>
       </div>
@@ -242,24 +305,27 @@ function TailoredOutput({ tailored, loading, onDownloadTxt, onCopyMarkdown, copi
       <Section title="Tailored Bullets">
         <ul className="space-y-2">
           {tailored.tailored_bullets.map((bullet, index) => (
-            <li className="rounded border border-stone-200 bg-white p-3 text-sm text-stone-700" key={`${bullet}-${index}`}>
-              {bullet}
-            </li>
+            <BulletCard key={`${bullet}-${index}`}>{bullet}</BulletCard>
           ))}
         </ul>
       </Section>
 
-      <Section title="Diff View">
+      <Section title="Before / After">
         <div className="space-y-3">
           {tailored.diff.map((item, index) => (
-            <div className="grid gap-3 rounded border border-stone-200 bg-white p-3 md:grid-cols-2" key={`${item.original}-${index}`}>
-              <div>
-                <p className="mb-2 text-xs font-bold uppercase tracking-wide text-red-600">Original</p>
-                <p className="text-sm leading-6 text-stone-700">{item.original}</p>
-              </div>
-              <div>
-                <p className="mb-2 text-xs font-bold uppercase tracking-wide text-emerald-700">Rewritten</p>
-                <p className="text-sm leading-6 text-stone-700">{item.rewritten}</p>
+            <div
+              className="overflow-hidden rounded-xl border border-stone-200 bg-white shadow-card"
+              key={`${item.original}-${index}`}
+            >
+              <div className="grid md:grid-cols-2">
+                <div className="border-b border-stone-100 bg-red-50/60 p-4 md:border-b-0 md:border-r">
+                  <p className="mb-2 text-xs font-bold uppercase tracking-widest text-red-500">Original</p>
+                  <p className="text-sm leading-6 text-stone-700">{item.original}</p>
+                </div>
+                <div className="bg-emerald-50/60 p-4">
+                  <p className="mb-2 text-xs font-bold uppercase tracking-widest text-emerald-600">Rewritten</p>
+                  <p className="text-sm leading-6 text-stone-700">{item.rewritten}</p>
+                </div>
               </div>
             </div>
           ))}
@@ -280,17 +346,17 @@ function CoverLetterOutput({ value, onChange, onCopy, copied, loading, onDownloa
   return (
     <div className="space-y-3">
       <div className="flex justify-end gap-2">
-        <button className="icon-button w-auto gap-2 px-3" onClick={onCopy} type="button">
-          {copied ? <Check size={16} /> : <Clipboard size={16} />}
-          {copied ? "Copied" : "Copy"}
+        <button className="icon-button" onClick={onCopy} type="button">
+          {copied ? <Check size={14} /> : <Clipboard size={14} />}
+          {copied ? "Copied!" : "Copy"}
         </button>
-        <button className="icon-button w-auto gap-2 px-3" onClick={onDownloadDocx} type="button">
-          <Download size={16} />
+        <button className="icon-button" onClick={onDownloadDocx} type="button">
+          <Download size={14} />
           Download .docx
         </button>
       </div>
       <textarea
-        className="min-h-[480px] w-full resize-y rounded border border-stone-300 bg-white p-4 text-sm leading-7 text-stone-800 outline-none transition focus:border-leaf focus:ring-4 focus:ring-leaf/15"
+        className="min-h-[480px] w-full resize-y rounded-xl border border-stone-200 bg-white p-5 text-sm leading-7 text-stone-800 shadow-card outline-none transition-all duration-150 focus:border-leaf focus:shadow-glow focus:ring-0"
         onChange={(event) => onChange(event.target.value)}
         value={value}
       />
@@ -300,20 +366,27 @@ function CoverLetterOutput({ value, onChange, onCopy, copied, loading, onDownloa
 
 function EmptyState({ text }) {
   return (
-    <div className="flex min-h-[360px] items-center justify-center rounded border border-dashed border-stone-300 bg-white/70 p-8 text-center text-sm text-stone-500">
-      {text}
+    <div className="flex min-h-[320px] flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-stone-200 bg-stone-50/50 p-8 text-center">
+      <div className="flex h-12 w-12 items-center justify-center rounded-full bg-stone-100">
+        <Sparkles size={20} className="text-stone-400" />
+      </div>
+      <p className="text-sm text-stone-500">{text}</p>
     </div>
   );
 }
 
 function LoadingState({ text }) {
   return (
-    <div className="flex min-h-[360px] flex-col items-center justify-center gap-3 rounded border border-dashed border-stone-300 bg-white/70 p-8 text-center text-sm text-stone-500">
-      <Loader2 className="animate-spin" size={20} />
-      {text}
+    <div className="flex min-h-[320px] flex-col items-center justify-center gap-4 rounded-2xl border-2 border-dashed border-stone-200 bg-stone-50/50 p-8 text-center">
+      <div className="flex h-12 w-12 items-center justify-center rounded-full bg-leaf/10">
+        <Loader2 className="animate-spin text-leaf" size={22} />
+      </div>
+      <p className="text-sm text-stone-500">{text}</p>
     </div>
   );
 }
+
+// ─── App ─────────────────────────────────────────────────────────────────────
 
 function App() {
   const [jdText, setJdText] = useState(() => localStorage.getItem(JD_STORAGE_KEY) ?? "");
@@ -337,7 +410,6 @@ function App() {
     localStorage.setItem(CV_STORAGE_KEY, cvText);
   }, [cvText]);
 
-  // Abort any in-flight requests if the component unmounts.
   useEffect(() => () => abortRef.current?.abort(), []);
 
   const isAnalyzing = loading.parse || loading.tailor || loading.cover;
@@ -357,7 +429,6 @@ function App() {
       return;
     }
 
-    // Cancel a previous run so rapid re-clicks don't stack overlapping requests.
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -380,11 +451,8 @@ function App() {
       return;
     }
 
-    if (signal.aborted) {
-      return;
-    }
+    if (signal.aborted) return;
 
-    // Surface the parsed JD immediately; tailor + cover letter keep loading.
     setParsedJD(parsed);
     setLoading((prev) => ({ ...prev, parse: false }));
 
@@ -443,91 +511,121 @@ function App() {
   }
 
   return (
-    <main className="min-h-screen bg-paper text-ink">
-      <div className="mx-auto flex min-h-screen w-full max-w-7xl flex-col px-4 py-6 lg:px-6">
-        <header className="mb-6 flex flex-col gap-3 border-b border-stone-200 pb-5 md:flex-row md:items-end md:justify-between">
+    <main className="min-h-screen bg-paper font-body text-ink">
+      {/* Hero header */}
+      <header className="bg-hero-gradient px-4 py-5 lg:px-8">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4">
           <div>
-            <p className="text-sm font-semibold uppercase tracking-wide text-coral">Job Application Copilot</p>
-            <h1 className="mt-1 text-3xl font-bold text-ink md:text-4xl">Tailor faster, apply sharper.</h1>
+            <p className="text-xs font-semibold uppercase tracking-widest text-leaf/80">
+              Job Application Copilot
+            </p>
+            <h1 className="font-display mt-0.5 text-2xl font-extrabold tracking-tight text-white md:text-3xl">
+              Tailor faster,{" "}
+              <span className="text-leaf">apply sharper.</span>
+            </h1>
           </div>
-          <div className="flex items-center gap-2 rounded border border-stone-200 bg-white px-3 py-2 text-sm text-stone-600 shadow-soft">
-            <Sparkles size={16} className="text-amber" />
-            Gemini Flash structured outputs
+          <div className="hidden items-center gap-2 rounded-full border border-white/10 bg-white/5 px-4 py-2 text-xs font-medium text-white/70 backdrop-blur-sm sm:flex">
+            <Zap size={13} className="text-amber" />
+            Gemini Flash
           </div>
-        </header>
+        </div>
+      </header>
 
-        <div className="grid flex-1 gap-6 lg:grid-cols-[minmax(340px,0.9fr)_minmax(420px,1.1fr)]">
-          <section className="space-y-5 rounded border border-stone-200 bg-white p-5 shadow-soft">
+      <div className="mx-auto max-w-7xl px-4 py-6 lg:px-8">
+        <div className="grid flex-1 gap-5 lg:grid-cols-[minmax(320px,0.85fr)_minmax(420px,1.15fr)]">
+
+          {/* ── Left: Input panel ── */}
+          <aside className="space-y-4 rounded-2xl border border-stone-200 bg-white p-5 shadow-soft">
             <div>
               <FieldLabel icon={FileText}>Job description</FieldLabel>
               <textarea
-                className="input min-h-[220px] resize-y leading-6"
+                className="input min-h-[200px] resize-y leading-6"
                 onChange={(event) => setJdText(event.target.value)}
-                placeholder="Paste the job description here..."
+                placeholder="Paste the job description here…"
                 value={jdText}
               />
+              {jdText && (
+                <p className="mt-1 text-right text-xs text-stone-400">
+                  {jdText.length.toLocaleString()} chars
+                </p>
+              )}
             </div>
 
             <div>
-              <FieldLabel icon={FileText}>CV</FieldLabel>
+              <FieldLabel icon={FileText}>CV / Résumé</FieldLabel>
               <textarea
-                className="input min-h-[220px] resize-y leading-6"
+                className="input min-h-[200px] resize-y leading-6"
                 onChange={(event) => setCvText(event.target.value)}
-                placeholder="Paste your CV text here..."
+                placeholder="Paste your CV text here…"
                 value={cvText}
               />
+              {cvText && (
+                <p className="mt-1 text-right text-xs text-stone-400">
+                  {cvText.length.toLocaleString()} chars
+                </p>
+              )}
             </div>
 
             {error && (
-              <div className="flex items-start gap-2 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-                <AlertCircle className="mt-0.5 shrink-0" size={16} />
+              <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-700">
+                <AlertCircle className="mt-0.5 shrink-0" size={15} />
                 <span>{error}</span>
               </div>
             )}
 
             <button className="primary-button" onClick={handleAnalyze} type="button">
-              {isAnalyzing ? <Loader2 className="animate-spin" size={18} /> : <Send size={18} />}
-              {isAnalyzing ? "Analyzing" : "Analyze"}
+              {isAnalyzing ? (
+                <Loader2 className="animate-spin" size={17} />
+              ) : (
+                <Send size={17} />
+              )}
+              {isAnalyzing ? "Analyzing…" : "Analyze"}
             </button>
-          </section>
+          </aside>
 
-          <section className="flex min-h-[760px] flex-col rounded border border-stone-200 bg-white p-5 shadow-soft">
-            <div className="mb-5 grid gap-4 border-b border-stone-200 pb-5 md:grid-cols-[220px_1fr]">
-              <div className="rounded border border-stone-200 bg-paper p-4">
-                <p className="text-xs font-bold uppercase tracking-wide text-moss">ATS keyword match</p>
-                <p className="mt-2 text-4xl font-bold text-ink">{keywordMatch.score}%</p>
-                <div className="mt-3 h-2 overflow-hidden rounded bg-stone-200">
-                  <div
-                    className="h-full rounded bg-leaf transition-all"
-                    style={{ width: `${keywordMatch.score}%` }}
-                  />
-                </div>
+          {/* ── Right: Output panel ── */}
+          <section className="flex min-h-[680px] flex-col rounded-2xl border border-stone-200 bg-white shadow-soft">
+
+            {/* ATS score bar */}
+            <div className="flex items-center gap-5 border-b border-stone-100 p-5">
+              <div className="shrink-0">
+                <ScoreRing score={keywordMatch.score} />
               </div>
-              <div className="space-y-3">
-                <div>
-                  <p className="mb-2 text-xs font-bold uppercase tracking-wide text-emerald-700">Matched</p>
-                  <div className="flex flex-wrap gap-2">
-                    {keywordMatch.matched.length ? (
-                      keywordMatch.matched.map((keyword, index) => <Pill key={`${keyword}-${index}`} tone="success">{keyword}</Pill>)
-                    ) : (
-                      <span className="text-sm text-stone-500">No matches yet.</span>
-                    )}
-                  </div>
+              <div className="min-w-0 flex-1 space-y-3">
+                <div className="flex items-center gap-2">
+                  <Target size={13} className="shrink-0 text-moss" aria-hidden="true" />
+                  <p className="text-xs font-bold uppercase tracking-widest text-moss">
+                    ATS Keyword Match
+                  </p>
                 </div>
-                <div>
-                  <p className="mb-2 text-xs font-bold uppercase tracking-wide text-red-600">Missing</p>
-                  <div className="flex flex-wrap gap-2">
-                    {keywordMatch.missing.length ? (
-                      keywordMatch.missing.map((keyword, index) => <Pill key={`${keyword}-${index}`} tone="danger">{keyword}</Pill>)
-                    ) : (
-                      <span className="text-sm text-stone-500">Missing keywords appear after parsing.</span>
-                    )}
+                {keywordMatch.matched.length > 0 && (
+                  <div>
+                    <p className="mb-1.5 text-xs font-semibold text-emerald-600">Matched</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {keywordMatch.matched.map((keyword, index) => (
+                        <Pill key={`${keyword}-${index}`} tone="success">{keyword}</Pill>
+                      ))}
+                    </div>
                   </div>
-                </div>
+                )}
+                {keywordMatch.missing.length > 0 && (
+                  <div>
+                    <p className="mb-1.5 text-xs font-semibold text-red-500">Missing</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {keywordMatch.missing.map((keyword, index) => (
+                        <Pill key={`${keyword}-${index}`} tone="danger">{keyword}</Pill>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {keywordMatch.matched.length === 0 && keywordMatch.missing.length === 0 && (
+                  <p className="text-xs text-stone-400">Keyword matches appear after parsing.</p>
+                )}
               </div>
             </div>
 
-            <div className="mb-5 flex flex-wrap gap-2" role="tablist" aria-label="Output tabs">
+            {/* Tab bar */}
+            <div className="tab-bar px-5 pt-1" role="tablist" aria-label="Output tabs">
               {tabs.map((tab) => (
                 <button
                   aria-selected={activeTab === tab.id}
@@ -542,8 +640,11 @@ function App() {
               ))}
             </div>
 
-            <div className="flex-1 overflow-auto pr-1">
-              {activeTab === "parsed" && <ParsedOutput parsedJD={parsedJD} loading={loading.parse} />}
+            {/* Tab content */}
+            <div className="flex-1 overflow-auto p-5">
+              {activeTab === "parsed" && (
+                <ParsedOutput parsedJD={parsedJD} loading={loading.parse} />
+              )}
               {activeTab === "tailored" && (
                 <TailoredOutput
                   tailored={tailored}
